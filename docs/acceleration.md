@@ -18,9 +18,20 @@ in both places and native tests cover the algorithms the guest runs.
 ## `accel/sha256`
 
 `New`, `Sum256`, `Size` and `BlockSize` mirror `crypto/sha256`. Swapping the
-import is enough. Input is staged through a word-aligned block buffer, and
-`Sum256` reuses one package-level digest, so hashing a stack buffer does not
-allocate.
+import is enough. `New` stages input through a word-aligned block buffer.
+`Sum256` copies its input once into package-level words, pads it there and
+makes one accelerator call if there are fewer than 1,024 bytes. Hashing a
+stack buffer with it does not allocate.
+
+`Double`, `Pair` and `DoublePair` write a `Node`, which holds a checksum as
+eight aligned words. `Pair` is the SHA-256 of two nodes and `DoublePair` is
+the double SHA-256 that Bitcoin uses. They copy nothing, so keep a Merkle
+tree's levels as nodes. An output can be one of the inputs.
+
+The accelerator stores the starting state at its output address before it
+reads its first block. A direct `sys_sha_buffer` call whose output overlaps
+its input block therefore gives a wrong hash. These functions write to a
+separate buffer first.
 
 ## Heap escapes
 
