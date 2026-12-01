@@ -42,10 +42,10 @@ var (
 		"ffefffffc2f")
 	refN = mustHex("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25" +
 		"e8cd0364141")
-	refGX = mustHex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f28" +
-		"15b16f81798")
-	refGY = mustHex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d" +
-		"08ffb10d4b8")
+	refGX = mustHex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d9" +
+		"59f2815b16f81798")
+	refGY = mustHex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a6855419" +
+		"9c47d08ffb10d4b8")
 )
 
 func mustHex(s string) *big.Int {

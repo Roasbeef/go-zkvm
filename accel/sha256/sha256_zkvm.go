@@ -174,11 +174,15 @@ var (
 // the accelerator takes all of it in one call.
 func sum(out *uint32, data []byte) {
 	size := uint32(len(data))
-	buf := (*[(chunkBlocks + 1) * BlockSize]byte)(unsafe.Pointer(&staged[0]))
+	buf := (*[(chunkBlocks + 1) * BlockSize]byte)(
+		unsafe.Pointer(&staged[0]),
+	)
 	state := &initState[0]
 	for len(data) >= chunkSize {
 		copy(buf[:chunkSize], data)
-		sysShaBuffer(out, state, unsafe.Pointer(&staged[0]), chunkBlocks)
+		sysShaBuffer(
+			out, state, unsafe.Pointer(&staged[0]), chunkBlocks,
+		)
 		state, data = out, data[chunkSize:]
 	}
 

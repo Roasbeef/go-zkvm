@@ -23,7 +23,8 @@ func TestMatchesStdlib(t *testing.T) {
 			h.Write(data[:split])
 			h.Write(data[split:n])
 			if got := h.Sum(nil); string(got) != string(want[:]) {
-				t.Fatalf("stream len %d split %d mismatch", n, split)
+				t.Fatalf("stream len %d split %d mismatch",
+					n, split)
 			}
 		}
 	}
