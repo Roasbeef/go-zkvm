@@ -58,6 +58,59 @@ func itoa(v uint64) string {
 	return string(buf[i:])
 }
 
+// shaData is global, so that its offsets give each alignment.
+var shaData [2300]byte
+
+// checkSHA compares Sum256 and the node functions with the streaming hash.
+// The lengths are the first 200 and those near one and two of Sum256's
+// 1,024-byte chunks, so they cross every boundary, at each alignment. The
+// pair functions also write over each of their inputs, because the
+// accelerator writes its output before it reads a block.
+func checkSHA() bool {
+	for i := range shaData {
+		shaData[i] = byte(i*7 + 3)
+	}
+	stream := sha256.New()
+	var sum, twice [sha256.Size]byte
+	var out sha256.Node
+	for n := 0; n <= 2200; n++ {
+		if n > 200 && (n+80)%1024 > 160 {
+			continue
+		}
+		for at := 0; at < 4; at++ {
+			in := shaData[at : at+n]
+			stream.Reset()
+			stream.Write(in)
+			copy(sum[:], stream.Sum(nil))
+			stream.Reset()
+			stream.Write(sum[:])
+			copy(twice[:], stream.Sum(nil))
+			sha256.Double(&out, in)
+			if sha256.Sum256(in) != sum || *out.Bytes() != twice {
+				return false
+			}
+		}
+	}
+
+	var pair [2]sha256.Node
+	copy(pair[0].Bytes()[:], shaData[:32])
+	copy(pair[1].Bytes()[:], shaData[32:64])
+	sum = sha256.Sum256(shaData[:64])
+	twice = sha256.Sum256(sum[:])
+	for i := range pair {
+		p, q := pair, pair
+		sha256.Pair(&p[i], &p)
+		sha256.DoublePair(&q[i], &q)
+		if *p[i].Bytes() != sum || p[1-i] != pair[1-i] ||
+			*q[i].Bytes() != twice || q[1-i] != pair[1-i] {
+
+			return false
+		}
+	}
+
+	return true
+}
+
 func main() {
 	ok := true
 
@@ -73,6 +126,11 @@ func main() {
 			zkvm.Print("FAIL sha256\n")
 			ok = false
 		}
+	}
+
+	if !checkSHA() {
+		zkvm.Print("FAIL sha256 paths\n")
+		ok = false
 	}
 
 	for i, v := range schnorrVectors {

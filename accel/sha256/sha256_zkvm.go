@@ -5,6 +5,7 @@ package sha256
 import (
 	"encoding/binary"
 	"hash"
+	"math/bits"
 	"unsafe"
 )
 
@@ -123,7 +124,7 @@ func (d *digest) Sum(b []byte) []byte {
 // checkSum pads and finishes the digest. Padding writes whole words where
 // it can, because byte loops and the platform memset are slow in a guest.
 func (d *digest) checkSum() [Size]byte {
-	bits := d.len << 3
+	length := d.len << 3
 	buf := d.blockBytes()
 	buf[d.nx] = 0x80
 	i := d.nx + 1
@@ -139,7 +140,7 @@ func (d *digest) checkSum() [Size]byte {
 			d.block[w] = 0
 		}
 	}
-	binary.BigEndian.PutUint64(buf[BlockSize-8:], bits)
+	binary.BigEndian.PutUint64(buf[BlockSize-8:], length)
 	d.compress(unsafe.Pointer(&d.block[0]), 1)
 
 	var out [Size]byte
@@ -147,16 +148,92 @@ func (d *digest) checkSum() [Size]byte {
 	return out
 }
 
-// sumScratch is the digest Sum256 uses. A stack digest would escape to the
-// heap through the accelerator call, and the guest allocator never frees,
-// so every hash would leak and zero a fresh digest. Sharing one is safe
-// because guests are single threaded and Sum256 never yields.
-var sumScratch digest
+const (
+	// chunkBlocks is how many blocks sum stages for one accelerator call.
+	// Most inputs fit in one chunk, and then take one call.
+	chunkBlocks = 16
+	chunkSize   = chunkBlocks * BlockSize
+)
+
+var (
+	// staged holds less than a chunk and its padding, which can need one
+	// more block than a chunk. It is global because the guest allocator
+	// never frees. That is safe because guests are single threaded.
+	staged [(chunkBlocks + 1) * BlockSize / 4]uint32
+
+	// inner holds a state or a first hash, and the padding after 32
+	// bytes. So it is the only block of a double hash's second hash.
+	inner = [BlockSize / 4]uint32{8: 0x80, 15: 0x00010000}
+
+	// pairPadding is the block after a 64-byte input.
+	pairPadding = [BlockSize / 4]uint32{0: 0x80, 15: 0x00020000}
+)
+
+// sum sets out to the SHA-256 of data. It copies data once, into aligned
+// words, for the reason that Write gives. It then pads the end in place, so
+// the accelerator takes all of it in one call.
+func sum(out *uint32, data []byte) {
+	size := uint32(len(data))
+	buf := (*[(chunkBlocks + 1) * BlockSize]byte)(
+		unsafe.Pointer(&staged[0]),
+	)
+	state := &initState[0]
+	for len(data) >= chunkSize {
+		copy(buf[:chunkSize], data)
+		sysShaBuffer(
+			out, state, unsafe.Pointer(&staged[0]), chunkBlocks,
+		)
+		state, data = out, data[chunkSize:]
+	}
+
+	// The padding takes at least nine bytes.
+	n := copy(buf[:], data)
+	blocks := (n + 9 + BlockSize - 1) / BlockSize
+	buf[n] = 0x80
+	for n++; n&3 != 0; n++ {
+		buf[n] = 0
+	}
+	words := staged[:blocks*(BlockSize/4)]
+	for w := n / 4; w < len(words)-2; w++ {
+		words[w] = 0
+	}
+	// The length is in bits and big-endian. A guest's lengths have 32
+	// bits, so the high word holds three bits at most.
+	words[len(words)-2] = bits.ReverseBytes32(size >> 29)
+	words[len(words)-1] = bits.ReverseBytes32(size << 3)
+	sysShaBuffer(out, state, unsafe.Pointer(&staged[0]), uint32(blocks))
+}
 
 // Sum256 returns the SHA-256 checksum of the data.
 func Sum256(data []byte) [Size]byte {
-	d := &sumScratch
-	d.Reset()
-	d.Write(data)
-	return d.checkSum()
+	var out Node
+	sum(&out[0], data)
+	return *out.Bytes()
+}
+
+// Double sets out to the SHA-256 of the SHA-256 of data.
+func Double(out *Node, data []byte) {
+	sum(&inner[0], data)
+	sysShaBuffer(&out[0], &initState[0], unsafe.Pointer(&inner[0]), 1)
+}
+
+// Pair sets out to the SHA-256 of two nodes. out can be one of them.
+func Pair(out *Node, pair *[2]Node) {
+	sumPair(&out[0], pair)
+}
+
+// DoublePair sets out to the SHA-256 of the SHA-256 of two nodes. out can
+// be one of them.
+func DoublePair(out *Node, pair *[2]Node) {
+	sumPair(&inner[0], pair)
+	sysShaBuffer(&out[0], &initState[0], unsafe.Pointer(&inner[0]), 1)
+}
+
+// sumPair needs no copies, because nodes are aligned. The accelerator
+// stores the starting state at its output before it reads the block, so an
+// output must not overlap the block. The first call therefore writes to
+// inner, and only that call reads the pair.
+func sumPair(out *uint32, pair *[2]Node) {
+	sysShaBuffer(&inner[0], &initState[0], unsafe.Pointer(pair), 1)
+	sysShaBuffer(out, &inner[0], unsafe.Pointer(&pairPadding[0]), 1)
 }
