@@ -33,6 +33,11 @@ reads its first block. A direct `sys_sha_buffer` call whose output overlaps
 its input block therefore gives a wrong hash. These functions write to a
 separate buffer first.
 
+A [Lean proof](../formal/sha256/README.md) covers `Sum256`'s padding for
+every input below 2^32 bytes, and pair outputs that overlap the inputs. Its
+script compares the model with the Go source. CI doesn't run it, so run it
+after changing `sha256_zkvm.go`.
+
 ## Heap escapes
 
 TinyGo guests use a leaking allocator: nothing is freed, and every heap
